@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f5f8b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sesli Kitap">
+<title>Sesli Kitap</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="simge-192.png">
+<link rel="apple-touch-icon" href="simge-192.png">
+<link rel="stylesheet" href="stil.css">
+</head>
+<body>
+<header>
+  <h1>Sesli Kitap</h1>
+  <span id="cevrimdisi" hidden>çevrimdışı</span>
+</header>
+
+<main>
+  <!-- 1. Fotoğraf -->
+  <section class="kart">
+    <h2>1. Sayfanın fotoğrafını çekin</h2>
+    <div class="satir">
+      <label class="dugme ana">📷 Fotoğraf çek
+        <input id="kamera" type="file" accept="image/*" capture="environment" hidden>
+      </label>
+      <label class="dugme">🖼️ Galeriden seç
+        <input id="galeri" type="file" accept="image/*" multiple hidden>
+      </label>
+    </div>
+    <p class="not">Birden çok sayfa çekebilirsiniz; metinler sırayla eklenir. Sayfayı düz ve aydınlık çekin.</p>
+    <div id="resimler"></div>
+    <div id="ilerleme" hidden><div id="cubuk"></div><span id="ilerleme_yazi"></span></div>
+  </section>
+
+  <!-- 2. Metin -->
+  <section class="kart">
+    <h2>2. Metin <small>(düzeltebilirsiniz)</small></h2>
+    <textarea id="metin" rows="8" placeholder="Fotoğraftaki yazı burada görünecek. İsterseniz metni buraya yapıştırabilirsiniz."></textarea>
+    <div class="satir">
+      <button id="b_temizle" class="dugme kucuk">Metni temizle</button>
+      <button id="b_kopyala" class="dugme kucuk">Kopyala</button>
+    </div>
+  </section>
+
+  <!-- 3. Dinle -->
+  <section class="kart">
+    <h2>3. Dinleyin</h2>
+    <div class="ayar">
+      <label>Ses <select id="ses"></select></label>
+      <label>Hız <input id="hiz" type="range" min="0.5" max="2" step="0.1" value="1"> <span id="hiz_yazi">1.0×</span></label>
+    </div>
+    <div class="oynatici">
+      <button id="b_geri" class="dugme yuvarlak" title="Önceki cümle">⏮</button>
+      <button id="b_cal" class="dugme yuvarlak buyuk ana" title="Oynat / Duraklat">▶</button>
+      <button id="b_ileri" class="dugme yuvarlak" title="Sonraki cümle">⏭</button>
+      <button id="b_dur" class="dugme yuvarlak" title="Durdur (başa dön)">⏹</button>
+    </div>
+    <p id="durum" class="not"></p>
+    <div id="okuma" aria-live="polite"></div>
+  </section>
+
+  <!-- Sözlük -->
+  <section class="kart">
+    <details>
+      <summary>Okunuş sözlüğü</summary>
+      <p class="not">Her satırda <b>yazılış = okunuş</b>. Yanlış okunan kelime ve kısaltmaları ekleyin (büyük/küçük harf ayrımı vardır).</p>
+      <textarea id="sozluk" rows="7" spellcheck="false"></textarea>
+      <button id="b_sozluk_varsayilan" class="dugme kucuk">Varsayılana dön</button>
+    </details>
+  </section>
+</main>
+
+<footer>Yazı tanıma telefonda yapılır; fotoğraflar hiçbir yere gönderilmez.</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="uygulama.js"></script>
+</body>
+</html>
