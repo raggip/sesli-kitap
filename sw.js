@@ -1,6 +1,6 @@
 /* Çevrimdışı çalışma: uygulama dosyaları ve yazı tanıma kütüphanesi önbellekte tutulur.
    Türkçe dil verisini Tesseract kendisi tarayıcıda (IndexedDB) saklar. */
-var SURUM = "sesli-kitap-2";
+var SURUM = "sesli-kitap-3";
 var DOSYALAR = ["./", "index.html", "stil.css", "uygulama.js", "manifest.webmanifest", "simge-192.png", "simge-512.png"];
 
 self.addEventListener("install", function (e) {

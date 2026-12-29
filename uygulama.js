@@ -95,7 +95,7 @@
     if (isleniyor) { siradakiler = siradakiler.concat(Array.prototype.slice.call(dosyalar)); return; }
     isleniyor = true;
     durdur();
-    var metinler = [];
+    var metinler = [], atlanan = 0;
     simdikiSayfa = {i: 0, n: dosyalar.length};
     isciAl().then(function (w) {
       var zincir = Promise.resolve();
@@ -104,9 +104,11 @@
           simdikiSayfa.i = i;
           return hazirla(d);
         }).then(function (c) {
-          return w.recognize(c);
+          return w.recognize(c, {}, {text: true, blocks: true});
         }).then(function (s) {
-          metinler.push(paragraflariBirlestir(s.data.text || ""));
+          var sonuc = anlamliMetin(s.data);
+          atlanan += sonuc.atlanan;
+          metinler.push(sonuc.metin);
         });
       });
       return zincir;
@@ -116,7 +118,9 @@
       m.value = (m.value.trim() ? m.value.trim() + "\n\n" : "") + yeni;
       metinDegisti();
       ilerleme(null);
-      durum(yeni ? "Metin hazır. Kontrol edip ▶ ile dinleyin." : "Fotoğrafta okunabilir yazı bulunamadı. Daha yakından ve aydınlık çekin.");
+      durum(yeni ? "Metin hazır. Kontrol edip ▶ ile dinleyin." +
+                   (atlanan ? " (Fotoğraftaki okunaksız " + atlanan + " satır metne alınmadı.)" : "")
+                 : "Fotoğrafta okunabilir yazı bulunamadı. Daha yakından ve aydınlık çekin.");
     }).catch(function (e) {
       ilerleme(null);
       durum("Hata: " + (e && e.message ? e.message : e));
@@ -126,17 +130,133 @@
     });
   }
 
-  // Tesseract satırlarını paragraflara toplar (satır sonu tirelemesi birleştirilir)
+  // ------------------------------------------------------------ anlamsız yazıyı ayıklama
+  // Fotoğrafta sayfa kenarı, yan sayfa, resim, gölge ve kâğıt dokusu da "yazı" sanılır ve
+  // "ı| Şş ~ ‚İ'" gibi anlamsız satırlar çıkar. Tesseract'ın kelime güven puanı ve basit Türkçe
+  // kelime kuralları ile bu satırlar ve satır başı/sonundaki çöp parçalar atılır.
+  var SESLI = /[aeıioöuüâîû]/, SESLI_HEPSI = /[aeıioöuüâîû]/g;   // küçültülmüş kelimede aranır
+  var NOKTALAMA_BAS = /^[„"'“‘«(\[¿¡]+/, NOKTALAMA_SON = /[.,;:!?…"'”’»)\]]+$/;
+  var REKLAM = /pdf\s*fact|pdffac|created with pdf/i;            // masaüstündeki gibi
+  var LISTE = /^(\d{1,2}\s*[-.)]\s*(?=\p{L})|[-•–▪*]\s+)/u;       // madde başı: yeni paragraf
+
+  // Kelime gerçek bir kelimeye / sayıya benziyor mu?
+  function kelimeDuzgun(k) {
+    var t = k.text.replace(NOKTALAMA_BAS, "").replace(NOKTALAMA_SON, "");
+    var g = k.confidence;
+    if (!t) return false;
+    if (/^\d+([.,:\/-]\d+)*(['’]\p{L}+)?$/u.test(t)) return g >= 60;       // 12, 3.5, 1923'te
+    if (/^[-–—&]$/.test(t)) return true;                                      // cümle içi çizgi
+    if (!/^\p{L}+(['’-]\p{L}+)*-?$/u.test(t)) return false;                   // harf + sayı + simge karışığı
+    var harf = t.replace(/[^\p{L}]/gu, "");
+    if (harf.length === 1) return /^[oO]$/.test(harf) || (/^\p{Lu}$/u.test(harf) && g >= 80);
+    var kisaltma = harf.length <= 4 && g >= 85;                              // TL, cm, kV, Dr
+    var kucuk = kucult(harf);
+    if (!SESLI.test(kucuk) && !kisaltma) return false;
+    if (/\S{4,}/.test(kucuk.replace(SESLI_HEPSI, " ")) && !kisaltma) return false;   // 4+ ünsüz yan yana
+    if (/\p{Ll}\p{Lu}/u.test(harf) && !kisaltma) return false;               // "kiTap" gibi
+    return g >= 55;
+  }
+  function simgeMi(k) { return !/[\p{L}\p{N}]/u.test(k.text) && !/^[-–—&]$/.test(k.text); }
+
+  // Tek satır: çöp ise null, değilse kenarlarındaki çöpü atılmış yazısı.
+  // sutun: sayfadaki ana yazı alanı; tamamen dışında kalan kelimeler (yan sayfa, kenar) atılır.
+  function satiriSuz(satir, sutun) {
+    var kelimeler = (satir.words || []).filter(function (k) {
+      if (!k.text || !k.text.trim() || simgeMi(k)) return false;
+      return !(sutun && k.bbox && (k.bbox.x1 < sutun.sol || k.bbox.x0 > sutun.sag));
+    });
+    if (!kelimeler.length) return null;
+    var iyi = kelimeler.map(kelimeDuzgun);
+    // satır başı ve sonundaki düşük güvenli bozuk parçalar (yan sayfadan taşan harfler vb.)
+    var bas = 0, son = kelimeler.length - 1;
+    while (bas <= son && !iyi[bas] && kelimeler[bas].confidence < 70) bas++;
+    while (son >= bas && !iyi[son] && kelimeler[son].confidence < 70) son--;
+    if (bas > son) return null;
+    kelimeler = kelimeler.slice(bas, son + 1);
+    iyi = iyi.slice(bas, son + 1);
+    var sayi = iyi.filter(Boolean).length;
+    if (sayi / kelimeler.length < 0.6) return null;                     // çoğu bozuk
+    if (sayi < 2 && !(kelimeler.length === 1 && kelimeler[0].confidence >= 75 &&
+                      /\p{L}{3,}|\d[-.\/]\d/u.test(kelimeler[0].text))) return null;  // tek kelime: başlık, tarih
+    var yazi = kelimeler.map(function (k) { return k.text.trim(); }).join(" ");
+    if (REKLAM.test(yazi)) return null;
+    var harf = (yazi.match(/[\p{L}\p{N}]/gu) || []).length;
+    if (harf / yazi.replace(/\s/g, "").length < 0.7) return null;       // simge ağırlıklı
+    if (/^\d{1,4}$/.test(yazi)) return null;                             // sayfa numarası
+    return yazi;
+  }
+
+  // Tesseract sonucundan paragrafları süzer: {metin, atlanan (atılan satır sayısı)}
+  function anlamliMetin(veri) {
+    var paragraflar = [];
+    (veri.blocks || []).forEach(function (b) { paragraflar = paragraflar.concat(b.paragraphs || []); });
+    if (!paragraflar.length) paragraflar = veri.paragraphs || [];
+    if (!paragraflar.length) return {metin: paragraflariBirlestir(veri.text || ""), atlanan: 0};  // eski sürüm
+    var sutun = anaSutun(paragraflar);
+    var atlanan = 0, sonuc = [];
+    paragraflar.forEach(function (p) {
+      var satirlar = [], onceki = null;
+      (p.lines || []).forEach(function (s) {
+        var y = satiriSuz(s, sutun);
+        if (!y) { if (/[\p{L}\p{N}]/u.test(s.text || "")) atlanan++; return; }
+        if (onceki && sutun && s.bbox && onceki.bbox && yeniParagraf(onceki, {bbox: s.bbox, yazi: y}, sutun)) {
+          sonuc.push(satirlariBirlestir(satirlar));
+          satirlar = [];
+        }
+        satirlar.push(y);
+        onceki = {bbox: s.bbox, yazi: y};
+      });
+      sonuc.push(satirlariBirlestir(satirlar));
+    });
+    var metin = sonuc.filter(function (p) { return /[\p{L}\p{N}]/u.test(p); }).join("\n\n");
+    return {metin: metin, atlanan: atlanan};
+  }
+
+  // Ana yazı alanı: satırların sol/sağ kenarlarından (yüzdelik, eğik çekime dayanıklı). Satır, kelime
+  // aralığından çok büyük boşluklarda parçalanır ve en uzun parça alınır: yan sayfadan aynı satıra
+  // karışan parçalar kenarı kaydırmasın.
+  function anaSutun(paragraflar) {
+    var sol = [], sag = [], boy = [];
+    paragraflar.forEach(function (p) {
+      (p.lines || []).forEach(function (s) {
+        var k = (s.words || []).filter(function (w) { return w.bbox && w.text && w.text.trim(); });
+        if (!k.length || !s.bbox) return;
+        var h = s.bbox.y1 - s.bbox.y0, parcalar = [[k[0]]];
+        for (var i = 1; i < k.length; i++) {
+          if (k[i].bbox.x0 - k[i - 1].bbox.x1 > 1.5 * h) parcalar.push([]);
+          parcalar[parcalar.length - 1].push(k[i]);
+        }
+        var en = parcalar.reduce(function (a, b) { return b.length > a.length ? b : a; });
+        if (en.length < 4) return;
+        sol.push(en[0].bbox.x0); sag.push(en[en.length - 1].bbox.x1); boy.push(h);
+      });
+    });
+    if (sol.length < 3) return null;
+    function yuzde(a, o) { a = a.slice().sort(function (x, y) { return x - y; }); return a[Math.min(a.length - 1, Math.floor(o * a.length))]; }
+    var h = yuzde(boy, 0.5);
+    return {sol: yuzde(sol, 0.1) - h, sag: yuzde(sag, 0.9) + h, h: h};
+  }
+  // Önceki satır kısa kaldı ve cümleyle bitti, ya da arada boş satır var: yeni paragraf
+  function yeniParagraf(o, s, sutun) {
+    if (LISTE.test(s.yazi)) return true;
+    if (s.bbox.y0 - o.bbox.y1 > 0.9 * sutun.h) return true;
+    var kisa = o.bbox.x1 < sutun.sag - sutun.h - 0.15 * (sutun.sag - sutun.sol);
+    return kisa && CUMLE_SONU.test(o.yazi);
+  }
+
+  // Satırları tek paragrafa toplar (satır sonu tirelemesi birleştirilir)
+  function satirlariBirlestir(satirlar) {
+    var sonuc = "";
+    satirlar.forEach(function (s) {
+      if (!sonuc) sonuc = s;
+      else if (/[\p{L}][-\u00ad]$/u.test(sonuc) && /^\p{Ll}/u.test(s)) sonuc = sonuc.slice(0, -1) + s;
+      else sonuc += " " + s;
+    });
+    return sonuc.replace(/\u00ad/g, "");
+  }
   function paragraflariBirlestir(yazi) {
     return yazi.replace(/\r/g, "").split(/\n\s*\n/).map(function (p) {
-      var satirlar = p.split("\n").map(function (s) { return s.replace(/\s+/g, " ").trim(); }).filter(Boolean);
-      var sonuc = "";
-      satirlar.forEach(function (s) {
-        if (!sonuc) sonuc = s;
-        else if (/[\p{L}][-\u00ad]$/u.test(sonuc) && /^\p{Ll}/u.test(s)) sonuc = sonuc.slice(0, -1) + s;
-        else sonuc += " " + s;
-      });
-      return sonuc.replace(/\u00ad/g, "");
+      return satirlariBirlestir(p.split("\n").map(function (s) { return s.replace(/\s+/g, " ").trim(); }).filter(Boolean));
     }).filter(function (p) { return /[\p{L}\p{N}]/u.test(p); }).join("\n\n");
   }
 
@@ -419,5 +539,5 @@
   }
   // deneme için (masaüstünde dosyadan sınama)
   window.SesliKitap = {metniCikar: metniCikar, cumleler: function () { return cumleler; }, okunus: okunus,
-                       sozlukKurallari: sozlukKurallari};
+                       sozlukKurallari: sozlukKurallari, anlamliMetin: anlamliMetin};
 })();
