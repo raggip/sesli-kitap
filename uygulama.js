@@ -21,6 +21,9 @@
   var isci = null;            // Tesseract işçisi (bir kez yüklenir)
 
   function resimEkle(dosyalar) {
+    // FileList canlıdır: input.value = "" onu boşaltır. Okuma sonradan (async) yapıldığı için önce kopyala
+    // (kamera ile çekilen fotoğraf bu yüzden okunmuyordu).
+    dosyalar = Array.prototype.slice.call(dosyalar || []).filter(function (d) { return d && d.size; });
     for (var i = 0; i < dosyalar.length; i++) {
       resimler.push({dosya: dosyalar[i], url: URL.createObjectURL(dosyalar[i])});
     }
@@ -87,8 +90,9 @@
     }).then(function (w) { isci = w; return w; });
   }
 
+  var siradakiler = [];       // okuma sürerken çekilen fotoğraflar: bitince okunur
   function metniCikar(dosyalar) {
-    if (isleniyor) return;
+    if (isleniyor) { siradakiler = siradakiler.concat(Array.prototype.slice.call(dosyalar)); return; }
     isleniyor = true;
     durdur();
     var metinler = [];
@@ -116,7 +120,10 @@
     }).catch(function (e) {
       ilerleme(null);
       durum("Hata: " + (e && e.message ? e.message : e));
-    }).then(function () { isleniyor = false; });
+    }).then(function () {
+      isleniyor = false;
+      if (siradakiler.length) { var s = siradakiler; siradakiler = []; metniCikar(s); }
+    });
   }
 
   // Tesseract satırlarını paragraflara toplar (satır sonu tirelemesi birleştirilir)
